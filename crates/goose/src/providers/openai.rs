@@ -998,14 +998,120 @@ impl Provider for OpenAiProvider {
 }
 
 fn parse_custom_headers(s: String) -> HashMap<String, String> {
-    s.split(',')
+    split_custom_headers(&s)
+        .into_iter()
         .filter_map(|header| {
-            let mut parts = header.splitn(2, '=');
-            let key = parts.next().map(|s| s.trim().to_string())?;
-            let value = parts.next().map(|s| s.trim().to_string())?;
-            Some((key, value))
+            let (key, value) = header.split_once('=')?;
+            let key = key.trim();
+            if key.is_empty() {
+                return None;
+            }
+            Some((key.to_string(), parse_custom_header_value(value)))
         })
         .collect()
+}
+
+fn split_custom_headers(s: &str) -> Vec<String> {
+    let mut headers = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut escaped = false;
+
+    for c in s.chars() {
+        if escaped {
+            current.push(c);
+            escaped = false;
+            continue;
+        }
+
+        match c {
+            '\\' => {
+                current.push(c);
+                escaped = true;
+            }
+            '"' => {
+                current.push(c);
+                in_quotes = !in_quotes;
+            }
+            ',' if !in_quotes => {
+                headers.push(current);
+                current = String::new();
+            }
+            _ => current.push(c),
+        }
+    }
+
+    headers.push(current);
+    headers
+}
+
+fn parse_custom_header_value(value: &str) -> String {
+    let value = value.trim();
+    if let Some(quoted) = value.strip_prefix('"') {
+        return parse_quoted_custom_header_value(quoted);
+    }
+    unescape_custom_header_value(value, false)
+        .trim()
+        .to_string()
+}
+
+fn parse_quoted_custom_header_value(value: &str) -> String {
+    let mut parsed = String::new();
+    let mut escaped = false;
+
+    for c in value.chars() {
+        if escaped {
+            push_unescaped_custom_header_char(&mut parsed, c, true);
+            escaped = false;
+            continue;
+        }
+
+        match c {
+            '\\' => escaped = true,
+            '"' => break,
+            _ => parsed.push(c),
+        }
+    }
+
+    if escaped {
+        parsed.push('\\');
+    }
+
+    parsed
+}
+
+fn unescape_custom_header_value(value: &str, quoted: bool) -> String {
+    let mut parsed = String::new();
+    let mut escaped = false;
+
+    for c in value.chars() {
+        if escaped {
+            push_unescaped_custom_header_char(&mut parsed, c, quoted);
+            escaped = false;
+            continue;
+        }
+
+        if c == '\\' {
+            escaped = true;
+        } else {
+            parsed.push(c);
+        }
+    }
+
+    if escaped {
+        parsed.push('\\');
+    }
+
+    parsed
+}
+
+fn push_unescaped_custom_header_char(parsed: &mut String, c: char, quoted: bool) {
+    if c == ',' || c == '\\' || (quoted && c == '"') {
+        parsed.push(c);
+    } else {
+        parsed.push('\\');
+        parsed.push(c);
+    }
 }
 
 #[async_trait]
@@ -1514,6 +1620,41 @@ mod tests {
 
         let models = provider.fetch_supported_models().await.unwrap();
         assert_eq!(models, vec!["m1".to_string(), "m2".to_string()]);
+    }
+
+    #[test]
+    fn parse_custom_headers_with_commas_in_quoted_values() {
+        let headers = parse_custom_headers(
+            r#"Authorization=Bearer token,x-tags="a,b,c",x-plain=hello"#.to_string(),
+        );
+        assert_eq!(headers.get("Authorization").unwrap(), "Bearer token");
+        assert_eq!(headers.get("x-tags").unwrap(), "a,b,c");
+        assert_eq!(headers.get("x-plain").unwrap(), "hello");
+    }
+
+    #[test]
+    fn parse_custom_headers_with_escaped_separators_and_backslashes() {
+        let headers = parse_custom_headers(
+            r"x-tags=a\,b,x-path=C:\temp,x-slash=a\\b,x-note=Bob's".to_string(),
+        );
+        assert_eq!(headers.get("x-tags").unwrap(), "a,b");
+        assert_eq!(headers.get("x-path").unwrap(), r"C:\temp");
+        assert_eq!(headers.get("x-slash").unwrap(), r"a\b");
+        assert_eq!(headers.get("x-note").unwrap(), "Bob's");
+    }
+
+    #[test]
+    fn parse_custom_headers_with_escaped_quotes_in_quoted_values() {
+        let headers = parse_custom_headers(r#"x-meta="{\"a\":1,\"b\":2}", x-id=1"#.to_string());
+        assert_eq!(headers.get("x-meta").unwrap(), r#"{"a":1,"b":2}"#);
+        assert_eq!(headers.get("x-id").unwrap(), "1");
+    }
+
+    #[test]
+    fn parse_custom_headers_allows_whitespace_before_separator() {
+        let headers = parse_custom_headers(r#"x-tags="a,b" , x-other=1"#.to_string());
+        assert_eq!(headers.get("x-tags").unwrap(), "a,b");
+        assert_eq!(headers.get("x-other").unwrap(), "1");
     }
 
     #[test]

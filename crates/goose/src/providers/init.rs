@@ -23,8 +23,8 @@ use super::{
     databricks::DatabricksProvider,
     databricks_v2::DatabricksV2Provider,
     gcpvertexai::GcpVertexAIProvider,
+    gemini_acp::GeminiAcpProvider,
     gemini_cli::GeminiCliProvider,
-    gemini_oauth::GeminiOAuthProvider,
     githubcopilot::GithubCopilotProvider,
     google::GoogleProvider,
     huggingface::HuggingFaceProvider,
@@ -73,8 +73,8 @@ async fn init_registry() -> RwLock<ProviderRegistry> {
         registry.register::<DatabricksProvider>(true);
         registry.register::<DatabricksV2Provider>(false);
         registry.register::<GcpVertexAIProvider>(false);
+        registry.register::<GeminiAcpProvider>(false);
         registry.register::<GeminiCliProvider>(false);
-        registry.register::<GeminiOAuthProvider>(true);
         registry.register::<GithubCopilotProvider>(false);
         registry.register::<GoogleProvider>(true);
         registry.register::<HuggingFaceProvider>(true);
@@ -112,10 +112,6 @@ async fn init_registry() -> RwLock<ProviderRegistry> {
     registry.set_cleanup(
         "chatgpt_codex",
         Arc::new(|| Box::pin(ChatGptCodexProvider::cleanup())),
-    );
-    registry.set_cleanup(
-        "gemini_oauth",
-        Arc::new(|| Box::pin(GeminiOAuthProvider::cleanup())),
     );
     registry.set_cleanup(
         "xai_oauth",
