@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { getSession } from '../api';
 import { useChatContext } from '../contexts/ChatContext';
@@ -6,6 +6,8 @@ import { getSessionDisplayName } from '../sessions';
 import { AppEvents } from '../constants/events';
 import type { Session } from '../api';
 import { acpListRecentSessions, type SessionListItem } from '../acp/sessions';
+import { groupSessionsByProject } from '../utils/projectSessions';
+import { getInitialWorkingDir } from '../utils/workingDir';
 
 const MAX_RECENT_SESSIONS = 25;
 
@@ -48,6 +50,10 @@ export function useNavigationSessions() {
   const chatContext = useChatContext();
 
   const [recentSessions, setRecentSessions] = useState<SessionListItem[]>([]);
+  const recentSessionsByProject = useMemo(
+    () => groupSessionsByProject(recentSessions),
+    [recentSessions]
+  );
   const lastSessionIdRef = useRef<string | null>(null);
 
   const activeSessionId = searchParams.get('resumeSessionId') ?? undefined;
@@ -153,7 +159,7 @@ export function useNavigationSessions() {
       setRecentSessions((prev) =>
         prev.map((session) =>
           session.id === sessionId
-            ? { ...session, name: newName, ...(userInitiated && { user_set_name: true }) }
+            ? { ...session, name: newName, ...(userInitiated && { userSetName: true }) }
             : session
         )
       );
@@ -170,6 +176,26 @@ export function useNavigationSessions() {
 
   const handleNavClick = useCallback(
     (path: string) => {
+      if (path === '/') {
+        const sessionId =
+          currentSessionId || lastSessionIdRef.current || chatContext?.chat?.sessionId;
+
+        if (!sessionId) {
+          navigate('/', { state: { workingDir: getInitialWorkingDir() } });
+          return;
+        }
+
+        void getSession({ path: { session_id: sessionId }, throwOnError: false })
+          .then((response) => {
+            const workingDir = (response.data as Session | undefined)?.working_dir?.trim();
+            navigate('/', { state: { workingDir: workingDir || getInitialWorkingDir() } });
+          })
+          .catch(() => {
+            navigate('/', { state: { workingDir: getInitialWorkingDir() } });
+          });
+        return;
+      }
+
       if (path === '/pair') {
         const sessionId =
           currentSessionId || lastSessionIdRef.current || chatContext?.chat?.sessionId;
@@ -194,6 +220,7 @@ export function useNavigationSessions() {
 
   return {
     recentSessions,
+    recentSessionsByProject,
     activeSessionId,
     fetchSessions,
     handleNavClick,
