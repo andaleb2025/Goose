@@ -479,7 +479,10 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
             Some(total_input_i32),
             Some(output_tokens_i32),
             Some(total_tokens_i32),
-        ))
+        )
+        // Provider-reported cost (USD), when an Anthropic-compatible gateway adds
+        // `cost` to its usage object. Falls back to catalog pricing when absent.
+        .with_cost(usage.get("cost").and_then(|v| v.as_f64())))
     } else if data.as_object().is_some() {
         // Check if the data itself is the usage object (for message_delta events that might have usage at top level)
         let input_tokens = data
@@ -522,7 +525,8 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
                 Some(total_input_i32),
                 Some(output_tokens_i32),
                 Some(total_tokens_i32),
-            ))
+            )
+            .with_cost(data.get("cost").and_then(|v| v.as_f64())))
         } else {
             tracing::debug!("🔍 Anthropic no token data found in object");
             Ok(Usage::new(None, None, None))
@@ -952,7 +956,11 @@ where
                                 (None, None) => None,
                             };
 
-                            let merged_usage = Usage::new(merged_input, merged_output, merged_total);
+                            // Preserve a provider-reported cost: it typically arrives
+                            // on this message_delta, not the earlier message_start, so
+                            // take the delta's cost first, then any prior cost.
+                            let merged_usage = Usage::new(merged_input, merged_output, merged_total)
+                                .with_cost(delta_usage.cost.or(existing_usage.usage.cost));
                             final_usage = Some(ProviderUsage::new(existing_usage.model.clone(), merged_usage));
                         } else {
                             let model = event.data.get("model")
