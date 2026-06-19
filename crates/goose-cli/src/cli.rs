@@ -874,6 +874,15 @@ enum Command {
         )]
         fork: bool,
 
+        /// Open the session's conversation in $EDITOR before starting
+        #[arg(
+            long,
+            requires = "resume",
+            help = "Edit the session conversation in $EDITOR before starting",
+            long_help = "Open the session's conversation in your editor ($VISUAL / $EDITOR / vi) for modification before resuming. When combined with --fork, creates a new session from the edited result."
+        )]
+        edit: bool,
+
         /// Show message history when resuming
         #[arg(
             long,
@@ -1465,6 +1474,7 @@ async fn handle_interactive_session(
     identifier: Option<Identifier>,
     resume: bool,
     fork: bool,
+    edit: bool,
     history: bool,
     session_opts: SessionOptions,
     extension_opts: ExtensionOptions,
@@ -1504,7 +1514,41 @@ async fn handle_interactive_session(
     let goose_mode = Config::global().get_goose_mode().unwrap_or_default();
     let mut session_id = get_or_create_session_id(identifier, resume, false, goose_mode).await?;
 
-    if fork {
+    if edit && fork {
+        if let Some(ref id) = session_id {
+            let session_manager = SessionManager::instance();
+            let original = session_manager.get_session(id, true).await?;
+            let conversation = original
+                .conversation
+                .ok_or_else(|| anyhow::anyhow!("session has no messages to edit"))?;
+
+            let edited = crate::commands::editor::edit_conversation(&conversation)?;
+
+            let new_session = session_manager
+                .create_session(
+                    original.working_dir,
+                    original.name,
+                    original.session_type,
+                    original.goose_mode,
+                )
+                .await?;
+            session_manager
+                .replace_conversation(&new_session.id, &edited)
+                .await?;
+            session_id = Some(new_session.id);
+        }
+    } else if edit {
+        if let Some(ref id) = session_id {
+            let session_manager = SessionManager::instance();
+            let original = session_manager.get_session(id, true).await?;
+            let conversation = original
+                .conversation
+                .ok_or_else(|| anyhow::anyhow!("session has no messages to edit"))?;
+
+            let edited = crate::commands::editor::edit_conversation(&conversation)?;
+            session_manager.replace_conversation(id, &edited).await?;
+        }
+    } else if fork {
         if let Some(id) = session_id {
             let session_manager = SessionManager::instance();
             let original = session_manager.get_session(&id, false).await?;
@@ -1513,10 +1557,11 @@ async fn handle_interactive_session(
         }
     }
 
+    let is_fork = fork;
     let mut session: crate::CliSession = build_session(SessionBuilderConfig {
         session_id,
         resume,
-        fork,
+        fork: is_fork,
         no_session: false,
         extensions: extension_opts.extensions,
         streamable_http_extensions: extension_opts.streamable_http_extensions,
@@ -1538,7 +1583,7 @@ async fn handle_interactive_session(
     })
     .await;
 
-    if (resume || fork) && history {
+    if (resume || is_fork) && history {
         session.render_message_history();
     }
 
@@ -2081,6 +2126,7 @@ pub async fn cli() -> anyhow::Result<()> {
             identifier,
             resume,
             fork,
+            edit,
             history,
             session_opts,
             extension_opts,
@@ -2089,6 +2135,7 @@ pub async fn cli() -> anyhow::Result<()> {
                 identifier,
                 resume,
                 fork,
+                edit,
                 history,
                 session_opts,
                 extension_opts,
